@@ -29,25 +29,40 @@ export const commAccountsOptions = queryOptions({
   queryFn: listCommAccounts,
 });
 
+export const unreadCountsOptions = queryOptions({
+  queryKey: ["comm", "unread-counts"],
+  queryFn: async () => {
+    const { data, error } = await workspaceRpc(supabase, "comm_inbox_unread_counts", undefined);
+    if (missingWorkspace(error)) return [];
+    if (error) throw error;
+    return data ?? [];
+  },
+});
+
 export const conversationsOptions = (filters: {
   folder: string;
   queue: string;
   channel: string | null;
   account: string | null;
   search: string;
+  sort?: "priority" | "newest" | "oldest";
 }) =>
   infiniteQueryOptions({
     queryKey: ["comm", "conversations", filters],
     initialPageParam: null as InboxCursor | null,
     queryFn: async ({ pageParam }) => {
-      const { data, error } = await workspaceRpc(supabase, "comm_inbox_page", {
+      const args = {
         _folder: filters.folder,
         _queue: filters.queue,
         _channel: filters.channel,
         _account: filters.account,
         _search: filters.search,
         _cursor: pageParam,
-      });
+      };
+      const { data, error } =
+        filters.sort && filters.sort !== "priority"
+          ? await workspaceRpc(supabase, "comm_inbox_page_sorted", { ...args, _sort: filters.sort })
+          : await workspaceRpc(supabase, "comm_inbox_page", args);
       if (error || !data) throw error ?? new Error("Communications inbox could not be loaded.");
       return data;
     },
@@ -188,17 +203,13 @@ export function useCommDoorbell(orgId: string | null | undefined) {
       clearTimeout(timer);
       timer = setTimeout(() => {
         lastRefresh = Date.now();
+        void qc.invalidateQueries({ queryKey: ["notifications"] });
         void qc.invalidateQueries({
           queryKey: ["comm"],
           predicate: ({ queryKey }) =>
-            ![
-              "replies",
-              "prefs",
-              "preferences",
-              "draft",
-              "workspace-health",
-              "history-review",
-            ].includes(String(queryKey[1])),
+            !["replies", "prefs", "preferences", "workspace-health", "history-review"].includes(
+              String(queryKey[1]),
+            ),
         });
       }, debounceDelay);
     };
@@ -217,6 +228,10 @@ export function useCommDoorbell(orgId: string | null | undefined) {
     const channel = supabase
       .channel(`comm:${orgId}`, { config: { private: true } })
       .on("broadcast", { event: "changed" }, refresh)
+      .on("broadcast", { event: "mailbox_access_changed" }, () => {
+        void qc.resetQueries({ queryKey: ["comm"] });
+        void qc.resetQueries({ queryKey: ["notifications"] });
+      })
       .subscribe((status) => {
         if (status === "SUBSCRIBED") refresh();
       });

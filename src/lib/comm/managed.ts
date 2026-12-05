@@ -1,3 +1,4 @@
+import type { MailboxDatabaseRPCs } from "@/integrations/supabase/mailbox-rpc.generated";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database, Json } from "@/integrations/supabase/types";
 
@@ -17,6 +18,8 @@ export type InboxPage = {
     assigned: boolean;
     unread: boolean;
     archived: boolean;
+    companyName?: string | null;
+    accountName?: string | null;
     draft: boolean;
   }[];
   next: InboxCursor | null;
@@ -38,6 +41,10 @@ export type AccessLevel = "none" | "view" | "full";
 export type CommChannel = "email" | "whatsapp";
 export type TargetKind = "lead" | "conversation";
 export type ChannelAccess = Record<CommChannel, AccessLevel>;
+export type WorkspaceAccess = ChannelAccess & {
+  mailboxes?: Record<string, AccessLevel>;
+  defaultMailboxId?: string | null;
+};
 export type EmployeeAccess = ChannelAccess & { employeeId: string; name: string };
 export type TargetPreferences = { assignees: string[]; allowed: string[]; restricted: boolean };
 export type EmailScope = "company" | "private" | "archived";
@@ -49,6 +56,7 @@ export type ConversationMetadata = {
   needsReply: boolean;
   inbox: boolean;
   account: ConversationAccount;
+  companyName?: string | null;
   emailScope?: EmailScope | null;
   canCreateFollowUp?: boolean;
 };
@@ -79,8 +87,8 @@ export type ResponsePerformance = {
 };
 
 // These RPCs are defined in the reviewed workspace SQL. Regenerate Supabase types after migration.
-type WorkspaceRPCs = {
-  comm_workspace_access: [undefined, ChannelAccess];
+type WorkspaceRPCs = Omit<MailboxDatabaseRPCs, "comm_inbox_page_sorted"> & {
+  comm_workspace_access: [undefined, WorkspaceAccess];
   comm_employee_access: [undefined, EmployeeAccess[]];
   comm_set_employee_access: [
     { _employee: string; _channel: CommChannel; _level: AccessLevel },
@@ -98,6 +106,7 @@ type WorkspaceRPCs = {
     null,
   ];
   comm_inbox_metadata: [{ _ids: string[] }, InboxMetadata];
+  comm_inbox_page_sorted: [MailboxDatabaseRPCs["comm_inbox_page_sorted"][0], InboxPage];
   comm_lead_contacts: [{ _lead: string }, LeadContact[]];
   comm_save_lead_contacts: [{ _lead: string; _entries: LeadContact[] }, null];
   comm_employee_whatsapp_status: [undefined, EmployeeWhatsAppStatus[]];

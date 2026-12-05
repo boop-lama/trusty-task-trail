@@ -98,7 +98,10 @@ export function Thread({
 
   useEffect(() => {
     void supabase.rpc("comm_mark_read", { _conversation: conversation.id }).then(({ error }) => {
-      if (!error) void qc.invalidateQueries({ queryKey: ["comm", "conversations"] });
+      if (!error) {
+        void qc.invalidateQueries({ queryKey: ["comm", "conversations"] });
+        void qc.invalidateQueries({ queryKey: ["comm", "unread-counts"] });
+      }
     });
   }, [conversation.id, conversation.last_inbound_at, qc]);
 
@@ -180,7 +183,9 @@ export function Thread({
         <div className="min-w-0">
           <div className="flex min-w-0 items-center gap-2">
             <ChannelIcon channel={conversation.channel} className="size-4 shrink-0" />
-            <h2 className="truncate font-semibold">{contactLabel(conversation)}</h2>
+            <h2 className="truncate font-semibold">
+              {metadata?.companyName ?? contactLabel(conversation)}
+            </h2>
             {metadata?.emailScope === "private" && (
               <Badge variant="outline" className="shrink-0">
                 Private history
@@ -188,6 +193,9 @@ export function Thread({
             )}
           </div>
           <p className="truncate text-xs text-muted-foreground">
+            {metadata?.companyName && conversation.contact_name
+              ? `${conversation.contact_name} · `
+              : ""}
             {conversation.channel === "whatsapp"
               ? `+${conversation.contact_address}`
               : conversation.contact_address}
@@ -208,7 +216,7 @@ export function Thread({
               size="sm"
               onClick={onInfo}
               aria-label="Conversation details"
-              className="xl:hidden"
+              className="shrink-0"
             >
               <Info /> <span className="hidden sm:inline">Details</span>
             </Button>

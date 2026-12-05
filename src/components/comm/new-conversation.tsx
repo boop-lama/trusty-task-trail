@@ -46,7 +46,9 @@ export function NewConversationDialog({
     (a) =>
       a.status === "connected" &&
       (a.channel === "whatsapp" ? !!a.owner_id : !a.owner_id) &&
-      access?.[a.channel] === "full",
+      (a.channel === "email" && access?.mailboxes
+        ? access.mailboxes[a.id]
+        : access?.[a.channel]) === "full",
   );
   const [accountId, setAccountId] = useState("");
   const [contact, setContact] = useState("");
@@ -57,13 +59,23 @@ export function NewConversationDialog({
 
   useEffect(() => {
     if (!open) return;
-    const pick = usable.find((a) => a.channel === (preset?.channel ?? usable[0]?.channel));
+    const eligible = preset?.channel ? usable.filter((a) => a.channel === preset.channel) : usable;
+    const pick = eligible.find((a) => a.id === access?.defaultMailboxId) ?? eligible[0];
     setAccountId(pick?.id ?? "");
     setContact(preset?.contact ?? "");
     setName(preset?.name ?? "");
     setSubject("");
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, preset?.channel, preset?.contact, accounts.length, access?.email, access?.whatsapp]);
+  }, [
+    open,
+    preset?.channel,
+    preset?.contact,
+    access?.defaultMailboxId,
+    access?.mailboxes,
+    accounts.length,
+    access?.email,
+    access?.whatsapp,
+  ]);
 
   async function submit() {
     if (!account) return void toast.error("Choose an account");

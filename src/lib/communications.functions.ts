@@ -194,7 +194,12 @@ export const sendCommMessage = createServerFn({ method: "POST" })
       return r.ok ? { ok: true, id: messageId } : fail(r.error);
     }
     const { sendPreparedEmail } = await import("./comm/email.server");
-    const r = await sendPreparedEmail(messageId, "simex-crm.local");
+    const r = await sendPreparedEmail(messageId, "simex-crm.local", async () => {
+      const { data: current, error } = await workspaceRpc(context.supabase, "comm_inbox_metadata", {
+        _ids: [conv.id],
+      });
+      return !error && current?.[conv.id]?.canReply === true;
+    });
     return r.ok ? { ok: true, id: messageId } : fail(r.error);
   });
 
@@ -499,6 +504,8 @@ export const requestWhatsAppHistory = createServerFn({ method: "POST" })
 const mailbox = z.object({
   address: z.string().regex(EMAIL_RE).max(320),
   displayName: z.string().min(1).max(120),
+  senderName: z.string().max(120).default(""),
+  testOnly: z.boolean().default(false),
   password: z.string().min(1).max(500),
   username: z.string().min(1).max(320),
   imapHost: z
@@ -535,7 +542,7 @@ export const connectMailbox = createServerFn({ method: "POST" })
       if (reviewError || !review) return fail(dbError(reviewError));
       const conversion = review.accounts.some((entry) => entry.private);
       const reviewedIds = review.accounts.map((entry) => entry.id);
-      if (conversion && !data.confirmedMailboxIds) return { ok: false, review };
+      if (!data.testOnly && conversion && !data.confirmedMailboxIds) return { ok: false, review };
       if (
         data.confirmedMailboxIds &&
         (!conversion || JSON.stringify(data.confirmedMailboxIds) !== JSON.stringify(reviewedIds))
@@ -555,6 +562,7 @@ export const connectMailbox = createServerFn({ method: "POST" })
         smtp_port: data.smtpPort,
         username: data.username.trim(),
         signature: data.signature.trim(),
+        sender_name: data.senderName.trim(),
       };
       validateMailboxHosts(
         settings.imap_host,
@@ -582,6 +590,7 @@ export const connectMailbox = createServerFn({ method: "POST" })
       } catch (e) {
         return fail((e as Error).message);
       }
+      if (data.testOnly) return { ok: true, info: "IMAP and SMTP authentication succeeded." };
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
       const { data: id, error } = await workspaceRpc(
         supabaseAdmin,
@@ -660,7 +669,9 @@ export const updateMailboxSignature = createServerFn({ method: "POST" })
 /** Runs an on-demand sync of the company mailbox visible through RLS. */
 export const refreshCommunications = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .validator((d: unknown) => z.object({ mail: z.boolean().default(true) }).parse(d ?? {}))
+  .validator((d: unknown) =>
+    z.object({ mail: z.boolean().default(true), accountId: uuid.optional() }).parse(d ?? {}),
+  )
   .handler(
     async ({
       data,
@@ -677,13 +688,16 @@ export const refreshCommunications = createServerFn({ method: "POST" })
       let state: "current" | "partial" | "busy" | "disconnected" | "failed" = "disconnected";
       if (!organization) return { imported, errors: ["Not allowed"], state: "failed" };
       if (data.mail) {
-        const { data: boxes, error: listError } = await context.supabase
+        const query = context.supabase
           .from("comm_accounts")
           .select("id, address")
           .eq("channel", "email")
           .eq("organization_id", organization)
           .is("owner_id", null)
           .eq("status", "connected");
+        const { data: boxes, error: listError } = await (data.accountId
+          ? query.eq("id", data.accountId)
+          : query);
         if (listError)
           return {
             imported,

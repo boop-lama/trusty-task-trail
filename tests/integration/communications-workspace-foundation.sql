@@ -15,7 +15,7 @@ CREATE TABLE public.profiles (id uuid PRIMARY KEY, organization_id uuid REFERENC
   full_name text, status text);
 CREATE TABLE public.user_roles (organization_id uuid, user_id uuid, role text);
 CREATE TABLE public.leads (id uuid PRIMARY KEY, organization_id uuid, owner_id uuid, team_id uuid, deleted_at timestamptz,
-  created_at timestamptz DEFAULT now(), phone_normalized text, email text, status text DEFAULT 'open',
+  created_at timestamptz DEFAULT now(), phone_normalized text, email text, company_name text, status text DEFAULT 'open',
   next_follow_up_at timestamptz, updated_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE public.lead_assets (id uuid PRIMARY KEY, organization_id uuid, lead_id uuid, ready boolean,
   name text, mime_type text, size_bytes bigint, storage_path text, uploaded_by uuid);

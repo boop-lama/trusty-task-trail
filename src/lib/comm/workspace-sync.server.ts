@@ -37,17 +37,19 @@ export async function runScheduledSync(request: Request) {
   }
 
   const deadline = Date.now() + 25000;
+  const mailboxAttemptMs = 7_000;
   let failures = 0;
   let recovered = 0;
   let media = 0;
-  try {
-    const result = await runRecovery({ events: 8, media: 3, deadline: Date.now() + 6500 });
-    recovered = result.events;
-    media = result.media;
-    failures += result.failures;
-  } catch {
-    failures++;
-  }
+  const recovery = runRecovery({ events: 8, media: 3, deadline: Date.now() + 6500 })
+    .then((result) => {
+      recovered = result.events;
+      media = result.media;
+      failures += result.failures;
+    })
+    .catch(() => {
+      failures++;
+    });
   let imported = 0;
   let partialMailboxes = 0;
   let busyMailboxes = 0;
@@ -59,27 +61,34 @@ export async function runScheduledSync(request: Request) {
       .is("owner_id", null)
       .filter("employee_managed", "eq", false)
       .eq("status", "connected")
-      .order("last_synced_at", { ascending: true, nullsFirst: true })
-      .limit(10)
+      .or(
+        `sync_status.is.null,sync_status.neq.syncing,updated_at.lt.${new Date(Date.now() - 300_000).toISOString()}`,
+      )
+      .order("last_mailbox_attempt_at", { ascending: true, nullsFirst: true })
+      .order("id")
+      .limit(12)
       .abortSignal(AbortSignal.timeout(5000));
     if (error) throw error;
-    for (const account of accounts ?? []) {
-      if (Date.now() >= deadline) {
-        failures++;
-        break;
-      }
-      try {
-        const result = await syncMailbox(account.id, deadline);
-        imported += result.imported;
-        if (result.partial) partialMailboxes++;
-        if (result.skipped) busyMailboxes++;
-      } catch {
-        failures++;
-      }
+    for (let offset = 0; offset < (accounts?.length ?? 0); offset += 4) {
+      if (Date.now() >= deadline) break;
+      const batchDeadline = Math.min(deadline, Date.now() + mailboxAttemptMs);
+      await Promise.all(
+        (accounts ?? []).slice(offset, offset + 4).map(async (account) => {
+          try {
+            const result = await syncMailbox(account.id, batchDeadline);
+            imported += result.imported;
+            if (result.partial) partialMailboxes++;
+            if (result.skipped) busyMailboxes++;
+          } catch {
+            failures++;
+          }
+        }),
+      );
     }
   } catch {
     failures++;
   }
+  await recovery;
   let heartbeatRecorded = false;
   try {
     const heartbeat = await workspaceRpc(supabaseAdmin, "comm_finish_scheduled_sync", {

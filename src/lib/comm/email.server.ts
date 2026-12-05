@@ -23,6 +23,7 @@ export type MailSettings = {
   smtp_port: number;
   username: string;
   signature?: string;
+  sender_name?: string;
   sent_folder?: string | null;
 };
 
@@ -35,6 +36,7 @@ export function mailSettings(raw: unknown): MailSettings {
     smtp_port: Number(s["smtp_port"] ?? 465),
     username: String(s["username"] ?? ""),
     signature: typeof s["signature"] === "string" ? s["signature"] : "",
+    sender_name: typeof s["sender_name"] === "string" ? s["sender_name"] : "",
     sent_folder: typeof s["sent_folder"] === "string" ? s["sent_folder"] : null,
   };
 }
@@ -356,7 +358,11 @@ export async function syncMailbox(accountId: string, deadline = Date.now() + 250
 }
 
 /** Sends a prepared email by SMTP, then files a copy in the Sent folder. */
-export async function sendPreparedEmail(messageId: string, domainHint: string) {
+export async function sendPreparedEmail(
+  messageId: string,
+  domainHint: string,
+  canStillSend: () => Promise<boolean>,
+) {
   const { data: msg, error } = await supabaseAdmin
     .from("comm_messages")
     .select("*, comm_attachments(bucket, storage_path, file_name, mime_type)")
@@ -408,7 +414,7 @@ export async function sendPreparedEmail(messageId: string, domainHint: string) {
     const text = s.signature ? `${msg.body}\n\n-- \n${s.signature}` : msg.body;
     const mime = buildMime(
       {
-        from: { name: account.display_name, address },
+        from: { name: s.sender_name || account.display_name, address },
         to: msg.to_addresses,
         cc: msg.cc_addresses,
         subject: msg.subject ?? "(no subject)",
@@ -420,6 +426,15 @@ export async function sendPreparedEmail(messageId: string, domainHint: string) {
       },
       crypto.randomUUID(),
     );
+    if (!(await canStillSend())) return fail("The mailbox is disconnected or your access changed.");
+    const { data: current } = await supabaseAdmin
+      .from("comm_accounts")
+      .select("id")
+      .eq("id", account.id)
+      .eq("status", "connected")
+      .filter("email_sync_generation", "eq", (account as MailboxSyncAccount).email_sync_generation)
+      .maybeSingle();
+    if (!current) return fail("The mailbox changed. Reload the conversation before sending.");
     await smtpSend(
       {
         host: s.smtp_host,

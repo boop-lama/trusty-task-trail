@@ -12,6 +12,8 @@ import {
   TriangleAlert,
   Unplug,
 } from "lucide-react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -39,6 +41,7 @@ import {
 import { useMe } from "@/hooks/use-me";
 import { errMsg } from "@/lib/crm";
 import {
+  communicationsReadiness,
   connectMailbox,
   connectWhatsApp,
   refreshCommunications,
@@ -50,8 +53,8 @@ import { commAccountsOptions, workspaceAccessOptions, type CommAccount } from "@
 import { ErrorState, Loading, TimeAgo } from "@/components/crm/common";
 import { NotificationPrefsCard, TemplatesCard } from "./settings-extra";
 import { CommunicationsReadiness } from "./readiness";
-import { mailboxSyncLabel } from "@/lib/comm/rules";
-import { workspaceRpc, type MailboxReview } from "@/lib/comm/managed";
+import { isSchedulerHeartbeatStale, mailboxSyncLabel } from "@/lib/comm/rules";
+import { workspaceRpc, type AccessLevel, type MailboxReview } from "@/lib/comm/managed";
 import { WorkspaceManagement } from "./workspace-management";
 import { loadWhatsAppSignupSdk, openWhatsAppSignup } from "@/lib/comm/whatsapp-signup.browser";
 import type { WhatsAppSignupInput } from "@/lib/comm/whatsapp-signup";
@@ -161,13 +164,19 @@ export function CommunicationSettings() {
     refetchInterval: 60_000,
     enabled: !!access.data,
   });
-  const companyBox = accounts.find(
-    (a) => a.channel === "email" && !a.owner_id && a.status !== "disconnected",
-  );
-  const inactiveAccounts = accounts.filter(
-    (a) => a.channel === "email" && !a.owner_id && a.status === "disconnected",
-  );
-  const [switchMailbox, setSwitchMailbox] = useState(false);
+  const company = accounts.filter((account) => account.channel === "email" && !account.owner_id);
+  const [editor, setEditor] = useState<string | null>(null);
+  const [mailbox, setMailbox] = useState("");
+  const [tab, setTab] = useState("overview");
+  const qc = useQueryClient();
+  const fetchHealth = useServerFn(communicationsReadiness);
+  const health = useQuery({
+    queryKey: ["comm", "workspace-health"],
+    queryFn: () => fetchHealth(),
+    staleTime: 30_000,
+    enabled: me.isOwner && tab === "overview",
+  });
+  const existing = company.find((account) => account.id === editor);
   const wa =
     accounts.find(
       (a) => a.channel === "whatsapp" && a.owner_id === me.id && a.status !== "disconnected",
@@ -176,66 +185,348 @@ export function CommunicationSettings() {
   if (access.error || error) return <ErrorState error={access.error ?? error} />;
   if (!access.data) return <p>Communications require the workspace database update.</p>;
 
+  async function setDefault(id: string) {
+    const { error } = await workspaceRpc(supabase, "comm_set_default_email_sender", {
+      _account: id,
+    });
+    if (error) toast.error(errMsg(error));
+    else {
+      await qc.invalidateQueries({ queryKey: ["comm"] });
+      toast.success("Default sender saved");
+    }
+  }
   return (
-    <div className="grid gap-6 xl:grid-cols-2">
-      <OfficeWhatsApp key={wa?.id ?? "unconnected"} account={wa} />
-      <NotificationPrefsCard />
-      {wa?.status === "connected" && <TemplatesCard key={wa.id} />}
-      {me.isOwner && (
-        <>
-          <WhatsAppOversight />
-          <CommunicationsReadiness />
-          <Card>
-            <CardHeader>
-              <CardTitle className="flex items-center gap-2">
-                <Mail className="size-5" /> Company mailbox
-              </CardTitle>
-              <CardDescription>
-                Employees use the company sender through their CRM account. A switch preserves the
-                previous mailbox history.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              {companyBox ? (
-                <MailboxStatus key={companyBox.id} a={companyBox} />
-              ) : (
-                <MailboxForm existing={undefined} />
-              )}
-              {companyBox && (
+    <Tabs value={tab} onValueChange={setTab} className="min-w-0 max-w-full">
+      <TabsList className="mb-3 flex h-auto w-fit flex-wrap justify-start">
+        <TabsTrigger value="overview">Overview</TabsTrigger>
+        {me.isOwner && <TabsTrigger value="email">Email accounts</TabsTrigger>}
+        <TabsTrigger value="whatsapp">WhatsApp</TabsTrigger>
+        {me.isOwner && <TabsTrigger value="access">Employee access</TabsTrigger>}
+        <TabsTrigger value="notifications">Notifications</TabsTrigger>
+        {me.isOwner && <TabsTrigger value="diagnostics">Diagnostics</TabsTrigger>}
+      </TabsList>
+      <TabsContent value="overview">
+        <Card>
+          <CardHeader className="p-4">
+            <CardTitle>Connections</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-4 px-4 pb-4 sm:grid-cols-3 text-sm">
+            <div>
+              <p className="text-muted-foreground">Company email</p>
+              <p className="font-medium">
+                {company.filter((a) => a.status === "connected").length} connected
+              </p>
+            </div>
+            <div>
+              <p className="text-muted-foreground">
+                {me.isOwner ? "Employee WhatsApp" : "My office WhatsApp"}
+              </p>
+              <p className="font-medium">
+                {me.isOwner
+                  ? health.data
+                    ? `${health.data.health.accounts.officeWhatsApp} connected`
+                    : "Status unavailable"
+                  : wa?.status === "connected"
+                    ? "Connected"
+                    : "Disconnected"}
+              </p>
+            </div>
+            {me.isOwner && (
+              <div>
+                <p className="text-muted-foreground">Automatic synchronization</p>
+                <p className="font-medium">
+                  {health.data?.health.scheduler ? (
+                    <>
+                      <TimeAgo date={health.data.health.scheduler.finishedAt} /> ·{" "}
+                      {health.data.health.scheduler.failures} failures
+                      {isSchedulerHeartbeatStale(health.data.health.scheduler.finishedAt) &&
+                        " · Stale heartbeat"}
+                    </>
+                  ) : health.isPending ? (
+                    "Checking…"
+                  ) : health.isError ? (
+                    "Status unavailable"
+                  ) : (
+                    "No recorded heartbeat"
+                  )}
+                </p>
+              </div>
+            )}
+            {me.isOwner &&
+              health.data &&
+              (health.data.missing.length > 0 ||
+                health.data.signupIssues.length > 0 ||
+                health.data.webhook?.state !== "verified") && (
                 <Button
+                  className="justify-self-start"
                   size="sm"
                   variant="outline"
-                  onClick={() => setSwitchMailbox((value) => !value)}
+                  onClick={() => setTab("diagnostics")}
                 >
-                  {switchMailbox ? "Cancel switch" : "Switch company mailbox"}
+                  Review setup in Diagnostics
                 </Button>
               )}
-              {companyBox && switchMailbox && (
-                <MailboxForm existing={undefined} onConnected={() => setSwitchMailbox(false)} />
+          </CardContent>
+        </Card>
+      </TabsContent>
+      <TabsContent value="whatsapp" className="grid gap-3">
+        <OfficeWhatsApp key={wa?.id ?? "unconnected"} account={wa} />
+        {wa?.status === "connected" && <TemplatesCard key={wa.id} />}
+        {me.isOwner && <WhatsAppOversight />}
+      </TabsContent>
+      <TabsContent value="notifications">
+        <NotificationPrefsCard />
+      </TabsContent>
+      {me.isOwner && (
+        <>
+          <TabsContent value="email">
+            <div className="overflow-hidden rounded-lg border bg-card">
+              <div className="flex items-center justify-between gap-2 border-b p-3">
+                <h2 className="font-semibold">Company mailboxes</h2>
+                <Button size="sm" onClick={() => setEditor("add")}>
+                  <Mail /> Add mailbox
+                </Button>
+              </div>
+              {company.length === 0 && (
+                <p className="p-4 text-sm text-muted-foreground">
+                  No company mailboxes configured.
+                </p>
               )}
-            </CardContent>
-          </Card>
-
-          <WorkspaceManagement />
-          {inactiveAccounts.length > 0 && (
-            <Card className="xl:col-span-2">
-              <CardHeader>
-                <CardTitle>Previous company accounts</CardTitle>
-              </CardHeader>
-              <CardContent className="space-y-2 text-sm">
-                {inactiveAccounts.map((account) => (
-                  <div key={account.id} className="flex items-center gap-2">
-                    <StatusPill a={account} />
-                    <span>
-                      {account.display_name} · {account.address}
-                    </span>
-                  </div>
+              <ul className="divide-y">
+                {company.map((account) => (
+                  <li
+                    key={account.id}
+                    className="grid min-w-0 gap-2 p-3 text-sm md:grid-cols-[minmax(0,1fr)_minmax(0,12rem)_auto] md:items-center"
+                  >
+                    <div className="min-w-0">
+                      <p className="break-all font-medium">{account.display_name}</p>
+                      <p className="break-all text-muted-foreground">{account.address}</p>
+                    </div>
+                    <div className="space-y-1">
+                      <StatusPill a={account} />
+                      <div className="text-xs text-muted-foreground">
+                        Last synced <TimeAgo date={account.last_synced_at} />
+                      </div>
+                      {account.last_error && (
+                        <p className="break-words text-xs text-destructive">{account.last_error}</p>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {access.data?.defaultMailboxId === account.id ? (
+                        <Badge variant="secondary">Default sender</Badge>
+                      ) : (
+                        account.status === "connected" && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => void setDefault(account.id)}
+                          >
+                            Set default
+                          </Button>
+                        )
+                      )}
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setMailbox(account.id);
+                          setTab("access");
+                        }}
+                      >
+                        Access
+                      </Button>
+                      <Button size="sm" variant="outline" onClick={() => setEditor(account.id)}>
+                        {account.status === "disconnected" ? "Reconnect" : "Manage"}
+                      </Button>
+                    </div>
+                  </li>
                 ))}
-              </CardContent>
-            </Card>
-          )}
+              </ul>
+            </div>
+            <Dialog
+              open={editor !== null}
+              onOpenChange={(open) => {
+                if (!open) setEditor(null);
+              }}
+            >
+              <DialogContent className="max-h-[90dvh] max-w-xl overflow-y-auto">
+                <DialogTitle>{existing ? existing.address : "Add company mailbox"}</DialogTitle>
+                <DialogDescription>
+                  Verify the incoming and outgoing mail servers before saving.
+                </DialogDescription>
+                {existing?.status === "connected" && (
+                  <MailboxStatus key={existing.id} a={existing} />
+                )}
+                {editor && (
+                  <MailboxForm
+                    key={editor}
+                    existing={existing}
+                    onConnected={() => setEditor(null)}
+                  />
+                )}
+              </DialogContent>
+            </Dialog>
+          </TabsContent>
+          <TabsContent value="access" className="space-y-3">
+            <MailboxPermissions
+              accounts={company}
+              mailbox={mailbox || company[0]?.id || ""}
+              setMailbox={setMailbox}
+            />
+            <WorkspaceManagement showLegacyAccess={!access.data?.mailboxes} />
+          </TabsContent>
+          <TabsContent value="diagnostics">
+            <CommunicationsReadiness />
+          </TabsContent>
         </>
       )}
+    </Tabs>
+  );
+}
+
+const mailboxLevels = [
+  { value: "none", text: "No Access" },
+  { value: "view", text: "View Only" },
+  { value: "full", text: "Full Communication" },
+] as const;
+
+function MailboxPermissions({
+  accounts,
+  mailbox,
+  setMailbox,
+}: {
+  accounts: CommAccount[];
+  mailbox: string;
+  setMailbox: (id: string) => void;
+}) {
+  const qc = useQueryClient();
+  const [search, setSearch] = useState("");
+  const query = useQuery({
+    queryKey: ["comm", "mailbox-employee-access", mailbox],
+    enabled: !!mailbox,
+    queryFn: async () => {
+      const { data, error } = await workspaceRpc(supabase, "comm_mailbox_employee_access", {
+        _account: mailbox,
+      });
+      if (error) throw error;
+      return data ?? [];
+    },
+  });
+  async function save(employee: string, level: AccessLevel) {
+    const { error } = await workspaceRpc(supabase, "comm_set_mailbox_employee_access", {
+      _account: mailbox,
+      _employee: employee,
+      _level: level,
+    });
+    if (error) throw error;
+    await qc.invalidateQueries({ queryKey: ["comm"] });
+  }
+  return (
+    <Card>
+      <CardHeader className="p-4">
+        <CardTitle>Mailbox access</CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-3 px-4 pb-4">
+        {accounts.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Connect a mailbox to assign access.</p>
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-2">
+            <Select value={mailbox} onValueChange={setMailbox}>
+              <SelectTrigger aria-label="Mailbox for access settings">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {accounts.map((a) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.address}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Input
+              aria-label="Search employees"
+              placeholder="Search employees"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </div>
+        )}
+        {query.error && <ErrorState error={query.error} />}
+        <div className="divide-y">
+          {query.data
+            ?.filter((employee) =>
+              employee.name.toLowerCase().includes(search.trim().toLowerCase()),
+            )
+            .map((employee) => (
+              <MailboxPermissionRow
+                key={`${mailbox}:${employee.employee_id}`}
+                name={employee.name}
+                current={
+                  mailboxLevels.find((level) => level.value === employee.access_level)?.value ??
+                  "none"
+                }
+                save={(level) => save(employee.employee_id, level)}
+              />
+            ))}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+function MailboxPermissionRow({
+  name,
+  current,
+  save,
+}: {
+  name: string;
+  current: AccessLevel;
+  save: (level: AccessLevel) => Promise<void>;
+}) {
+  const [pending, setPending] = useState<AccessLevel | null>(null);
+  const [busy, setBusy] = useState(false);
+  const changed = pending !== null && pending !== current;
+  return (
+    <div className="grid gap-2 py-2 text-sm sm:grid-cols-[minmax(0,1fr)_minmax(0,13rem)_auto] sm:items-center">
+      <span className="break-words">{name}</span>
+      <Select
+        value={pending ?? current}
+        disabled={busy}
+        onValueChange={(value) =>
+          setPending(mailboxLevels.find((level) => level.value === value)?.value ?? null)
+        }
+      >
+        <SelectTrigger aria-label={`Mailbox access for ${name}`}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {mailboxLevels.map((level) => (
+            <SelectItem key={level.value} value={level.value}>
+              {level.text}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={!changed || busy}
+        onClick={async () => {
+          if (!pending) return;
+          setBusy(true);
+          try {
+            await save(pending);
+            setPending(null);
+            toast.success("Mailbox access saved");
+          } catch (error) {
+            toast.error(errMsg(error));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        {busy ? "Saving…" : changed ? "Save change" : "Saved"}
+      </Button>
     </div>
   );
 }
@@ -515,11 +806,11 @@ function MailboxStatus({ a }: { a: CommAccount }) {
   const s = (a.settings ?? {}) as Record<string, unknown>;
   const [sig, setSig] = useState(String(s["signature"] ?? ""));
   const [busy, setBusy] = useState(false);
-  const [reconnect, setReconnect] = useState(false);
+
   async function sync() {
     setBusy(true);
     try {
-      const r = await refresh({ data: { mail: true } });
+      const r = await refresh({ data: { mail: true, accountId: a.id } });
       await qc.invalidateQueries({ queryKey: ["comm"] });
       if (r.errors.length) toast.error(r.errors.join("\n"));
       else if (r.state === "current") toast.success(mailboxSyncLabel(r));
@@ -542,7 +833,7 @@ function MailboxStatus({ a }: { a: CommAccount }) {
         <dt className="text-muted-foreground">Last sync</dt>
         <dd>
           <TimeAgo date={a.last_synced_at} />
-          {a.sync_status === "syncing" ? " �� syncing…" : ""}
+          {a.sync_status === "syncing" ? " · syncing…" : ""}
         </dd>
         <dt className="text-muted-foreground">Sent folder</dt>
         <dd>{String(s["sent_folder"] ?? "Not found yet")}</dd>
@@ -550,16 +841,6 @@ function MailboxStatus({ a }: { a: CommAccount }) {
       {a.last_error && (
         <p className="rounded-md bg-destructive/10 p-2 text-destructive">{a.last_error}</p>
       )}
-      {(a.status === "error" || a.sync_status === "error") &&
-        (reconnect ? (
-          <div className="rounded-md border p-3">
-            <MailboxForm existing={a} />
-          </div>
-        ) : (
-          <Button size="sm" onClick={() => setReconnect(true)}>
-            Re-enter mailbox password
-          </Button>
-        ))}
       <div className="grid gap-1.5">
         <Label htmlFor="mb-sig">Signature</Label>
         <Textarea
@@ -609,6 +890,7 @@ function MailboxForm({
   const [f, setF] = useState({
     address: existing?.address ?? "",
     displayName: existing?.display_name ?? "SIMEX",
+    senderName: String(prev["sender_name"] ?? ""),
     username: String(prev["username"] ?? existing?.address ?? ""),
     password: "",
     imapHost: String(prev["imap_host"] ?? DEFAULT_MAIL_SERVER.host),
@@ -622,7 +904,7 @@ function MailboxForm({
       MAIL_PROVIDERS.find((p) => p.host === String(prev["imap_host"] ?? DEFAULT_MAIL_SERVER.host))
         ?.id ?? "other",
   );
-  const [usernameTouched, setUsernameTouched] = useState(false);
+  const [usernameTouched, setUsernameTouched] = useState(!!existing);
   const [advanced, setAdvanced] = useState(false);
   const [busy, setBusy] = useState(false);
   const [review, setReview] = useState<MailboxReview | null>(null);
@@ -633,7 +915,7 @@ function MailboxForm({
     (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
       setF((x) => ({ ...x, [k]: e.target.value }));
 
-  async function save(confirmedMailboxIds?: string[]) {
+  async function save(confirmedMailboxIds?: string[], testOnly = false) {
     if (busy) return;
     setBusy(true);
     try {
@@ -641,6 +923,8 @@ function MailboxForm({
         data: {
           address: f.address.trim().toLowerCase(),
           displayName: f.displayName.trim(),
+          senderName: f.senderName.trim(),
+          testOnly,
           username: f.username.trim(),
           password: f.password,
           imapHost: f.imapHost.trim(),
@@ -657,6 +941,10 @@ function MailboxForm({
           return;
         }
         throw new Error(r.error);
+      }
+      if (testOnly) {
+        toast.success(r.info ?? "Connection verified");
+        return;
       }
       setReview(null);
       setF((x) => ({ ...x, password: "" }));
@@ -685,15 +973,25 @@ function MailboxForm({
           <Input
             id="mb-address"
             type="email"
+            readOnly={!!existing}
             required
             value={f.address}
             onChange={set("address")}
           />
         </div>
         <div className="grid gap-1.5">
-          <Label htmlFor="mb-name">Sender name</Label>
+          <Label htmlFor="mb-name">Mailbox display name</Label>
           <Input id="mb-name" required value={f.displayName} onChange={set("displayName")} />
         </div>
+      </div>
+      <div className="grid gap-1.5">
+        <Label htmlFor="mb-sender-name">Outgoing sender name</Label>
+        <Input
+          id="mb-sender-name"
+          maxLength={120}
+          value={f.senderName}
+          onChange={set("senderName")}
+        />
       </div>
       <div className="grid gap-1.5">
         <Label htmlFor="mb-provider">Email provider</Label>
@@ -795,9 +1093,18 @@ function MailboxForm({
         <Label htmlFor="mb-signature">Signature (optional)</Label>
         <Textarea id="mb-signature" rows={3} value={f.signature} onChange={set("signature")} />
       </div>
-      <div>
+      <div className="flex flex-wrap gap-2">
         <Button type="submit" disabled={busy}>
-          {busy ? <Loader2 className="animate-spin" /> : <PlugZap />} Connect mailbox
+          {busy ? <Loader2 className="animate-spin" /> : <PlugZap />}{" "}
+          {existing ? "Verify and save" : "Connect mailbox"}
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || !f.password || !f.address}
+          onClick={() => void save(undefined, true)}
+        >
+          Test connection
         </Button>
       </div>
       <p className="text-xs text-muted-foreground">The CRM verifies the sign-in before saving.</p>

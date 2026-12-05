@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
+import { verifyMailboxTypes } from "./communications-mailbox-types.mjs";
 
 const db = new PGlite();
 const fixture = (file) => new URL(file, import.meta.url);
@@ -18,6 +19,8 @@ const files = [
   fixture("company-conversation-permissions.sql"),
   migration("20261205112106_communications_scheduler_lease.sql"),
   fixture("communications-scheduler-lease.sql"),
+  migration("20261205120143_communications_company_mailboxes.sql"),
+  fixture("communications-company-mailboxes.sql"),
 ];
 
 try {
@@ -25,6 +28,7 @@ try {
     await db.exec(await readFile(file, "utf8"));
     console.log(`Verified ${file.pathname.split("/").at(-1)}`);
   }
+  await verifyMailboxTypes(db, process.argv.includes("--write-mailbox-types"));
 } finally {
   await db.close();
 }

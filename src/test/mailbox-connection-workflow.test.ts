@@ -41,6 +41,8 @@ vi.mock("@/lib/comm/email.server", () => ({
 
 const data = {
   address: "projects@example.invalid",
+  senderName: "",
+  testOnly: false,
   displayName: "Company",
   username: "projects@example.invalid",
   password: "fixture-only-secret",
@@ -57,6 +59,7 @@ const settings = {
   smtp_port: data.smtpPort,
   username: data.username,
   signature: data.signature,
+  sender_name: data.senderName,
 };
 const cursor = { INBOX: { v: 10, last: 12 } };
 

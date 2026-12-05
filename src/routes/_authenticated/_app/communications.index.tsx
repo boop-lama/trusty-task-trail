@@ -22,6 +22,8 @@ export const Route = createFileRoute("/_authenticated/_app/communications/")({
       out.account = s["account"];
     const queue = INBOX_QUEUES.find((value) => value === s["queue"]);
     if (queue) out.queue = queue;
+    if (s["sort"] === "priority" || s["sort"] === "newest" || s["sort"] === "oldest")
+      out.sort = s["sort"];
     if (s["mine"] === true || s["mine"] === "true") out.mine = true;
     return out;
   },

@@ -74,7 +74,8 @@ class Lines {
   ) {
     this.sock.write(`${line}\r\n`);
     const r = await this.read(timeoutMs);
-    if (!expect.includes(r.code)) throw new SmtpError(`${label} rejected (${r.code}): ${r.text}`);
+    if (!expect.includes(r.code))
+      throw new SmtpError(`${label} rejected by the mail server (SMTP ${r.code})`);
     return r;
   }
 }
@@ -116,7 +117,7 @@ async function openSmtp(cfg: SmtpSettings) {
   try {
     const greet = await io.read();
     if (greet.code !== 220)
-      throw new SmtpError(`Mail server refused the connection: ${greet.text}`);
+      throw new SmtpError(`Mail server refused the connection (SMTP ${greet.code})`);
     const helo = "simex-crm.local";
     let ehlo = await io.cmd(`EHLO ${helo}`, [250]);
     if (!cfg.secure) {

@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   rpc: vi.fn(),
   recovery: vi.fn(),
   syncMailbox: vi.fn(),
+  accounts: [{ id: "company" }],
 }));
 
 vi.mock("@/integrations/supabase/client.server", () => ({
@@ -16,9 +17,10 @@ vi.mock("@/integrations/supabase/client.server", () => ({
         eq: () => query,
         filter: () => query,
         is: () => query,
+        or: () => query,
         order: () => query,
         limit: () => query,
-        abortSignal: async () => ({ data: [{ id: "company" }], error: null }),
+        abortSignal: async () => ({ data: mocks.accounts, error: null }),
       };
       return query;
     },
@@ -38,6 +40,7 @@ const request = (authorization?: string) =>
 
 beforeEach(() => {
   vi.resetAllMocks();
+  mocks.accounts = [{ id: "company" }];
   vi.stubEnv("CRON_SECRET", secret);
   mocks.recovery.mockResolvedValue({ events: 0, media: 0, failures: 0 });
   mocks.syncMailbox.mockResolvedValue({ imported: 1, partial: false, skipped: false });
@@ -91,4 +94,26 @@ it("reports unavailable migration RPCs without calling providers", async () => {
   const response = await runScheduledSync(request(`Bearer ${secret}`));
   expect(response.status).toBe(503);
   expect(mocks.syncMailbox).not.toHaveBeenCalled();
+});
+
+it("starts other mailboxes without waiting for the first mailbox and isolates a failure", async () => {
+  mocks.accounts = [{ id: "slow" }, { id: "finance" }, { id: "support" }];
+  mocks.rpc.mockResolvedValueOnce({ data: "lease", error: null });
+  mocks.rpc.mockResolvedValueOnce({ data: true, error: null });
+  let failSlow: (error: Error) => void = () => {};
+  mocks.syncMailbox.mockImplementationOnce(
+    () =>
+      new Promise((_, reject) => {
+        failSlow = reject;
+      }),
+  );
+  const response = runScheduledSync(request(`Bearer ${secret}`));
+  await vi.waitFor(() => expect(mocks.syncMailbox).toHaveBeenCalledTimes(3));
+  expect(mocks.syncMailbox).toHaveBeenCalledWith("finance", expect.any(Number));
+  failSlow(new Error("Fixture IMAP deadline exceeded"));
+  expect(await (await response).json()).toMatchObject({
+    imported: 2,
+    failures: 1,
+    heartbeatRecorded: true,
+  });
 });

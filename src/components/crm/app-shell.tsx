@@ -25,6 +25,7 @@ import {
   MessagesSquare,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { useCommDoorbell } from "@/lib/comm/data";
 import { useMe, type Me } from "@/hooks/use-me";
 import { initials } from "@/lib/crm";
 import { cn } from "@/lib/utils";
@@ -160,6 +161,7 @@ function MobileLink({
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const me = useMe();
+  useCommDoorbell(me.profile.organization_id);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
   const [mobileOpen, setMobileOpen] = useState(false);
   const unread = useUnreadCount();

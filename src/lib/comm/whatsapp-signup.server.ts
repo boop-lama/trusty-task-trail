@@ -60,11 +60,23 @@ function appToken(app: WhatsAppSignupConfig) {
   return `${app.appId}|${env("META_WHATSAPP_APP_SECRET")}`;
 }
 
+type GraphDiagnostic =
+  | { kind: "http"; status: number; code?: number; subcode?: number }
+  | { kind: "timeout" | "network" | "response" };
+
+const graphErrorBody = z.object({
+  error: z.object({
+    code: z.number().int().optional(),
+    error_subcode: z.number().int().optional(),
+  }),
+});
+
 async function graph(
   app: WhatsAppSignupConfig,
   path: string,
   params: Record<string, string>,
   token?: string,
+  diagnose?: (issue: GraphDiagnostic) => void,
 ) {
   const url = new URL(`https://graph.facebook.com/${app.version}/${path}`);
   url.search = new URLSearchParams(params).toString();
@@ -75,35 +87,59 @@ async function graph(
       redirect: "error",
       signal: AbortSignal.timeout(8000),
     });
-    return result.ok ? await result.json() : null;
-  } catch {
-    // Transport errors may include the exchange URL. It contains the one-time code and secret.
-    return null;
+    const body: unknown = await result.json().catch(() => null);
+    if (result.ok) return body;
+    const failure = graphErrorBody.safeParse(body);
+    diagnose?.({
+      kind: "http",
+      status: result.status,
+      ...(failure.data?.error.code !== undefined && { code: failure.data.error.code }),
+      ...(failure.data?.error.error_subcode !== undefined && {
+        subcode: failure.data.error.error_subcode,
+      }),
+    });
+  } catch (error) {
+    // Transport errors can contain the exchange URL and must never be forwarded.
+    diagnose?.({
+      kind: error instanceof Error && error.name === "TimeoutError" ? "timeout" : "network",
+    });
   }
+  return null;
 }
 
 const appSubscriptions = z.object({
-  data: z.array(
-    z.object({
-      object: z.string(),
-      active: z.boolean().optional(),
-      callback_url: z.string(),
-      fields: z.array(z.union([z.string(), z.object({ name: z.string() })])),
-    }),
-  ),
+  data: z.array(z.unknown()),
+});
+
+const appSubscription = z.object({
+  object: z.string(),
+  active: z.boolean().optional(),
+  callback_url: z.string(),
+  fields: z.array(z.union([z.string(), z.object({ name: z.string() })])),
 });
 
 export async function metaWebhookHealth(app: WhatsAppSignupConfig) {
+  let diagnostic: GraphDiagnostic | undefined;
   const result = appSubscriptions.safeParse(
-    await graph(app, `${app.appId}/subscriptions`, {}, appToken(app)),
+    await graph(app, `${app.appId}/subscriptions`, {}, appToken(app), (issue) => {
+      diagnostic = issue;
+    }),
   );
-  if (!result.success) return { state: "unverified" as const, missing: [] };
-  const subscription = result.data.data.find(
-    (row) =>
-      row.object === "whatsapp_business_account" &&
-      row.active === true &&
-      row.callback_url === env("META_WHATSAPP_WEBHOOK_URL"),
-  );
+  if (!result.success)
+    return {
+      state: "unverified" as const,
+      missing: [],
+      diagnostic: diagnostic ?? { kind: "response" as const },
+    };
+  const subscription = result.data.data
+    .map((row) => appSubscription.safeParse(row))
+    .find(
+      (row) =>
+        row.success &&
+        row.data.object === "whatsapp_business_account" &&
+        row.data.active === true &&
+        row.data.callback_url === env("META_WHATSAPP_WEBHOOK_URL"),
+    )?.data;
   if (!subscription) return { state: "callback" as const, missing: [] };
   const available = new Set(
     subscription.fields.map((field) => (typeof field === "string" ? field : field.name)),

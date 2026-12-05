@@ -23,6 +23,11 @@ const { connect, review, me } = vi.hoisted(() => ({
 vi.mock("@tanstack/react-start", () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock("@/hooks/use-me", () => ({ useMe: () => me }));
 vi.mock("@/lib/communications.functions", () => ({
+  communicationsReadiness: async () => ({
+    health: { accounts: { officeWhatsApp: 0 }, scheduler: null },
+    missing: [],
+    signupIssues: [],
+  }),
   connectMailbox: connect,
   connectWhatsApp: vi.fn(),
   refreshCommunications: vi.fn(),
@@ -54,6 +59,8 @@ function renderSettings() {
 }
 
 async function attemptConnection() {
+  fireEvent.mouseDown(await screen.findByRole("tab", { name: "Email accounts" }), { button: 0 });
+  fireEvent.click(await screen.findByRole("button", { name: "Add mailbox" }));
   const form = within(await screen.findByTestId("mailbox-form"));
   fireEvent.change(form.getByLabelText("Work email"), {
     target: { value: "projects@example.invalid" },
@@ -95,5 +102,5 @@ it("does not offer company mailbox settings to non-Developers", async () => {
   me.isOwner = false;
   renderSettings();
   await screen.findByText("My office WhatsApp");
-  expect(screen.queryByText("Company mailbox")).not.toBeInTheDocument();
+  expect(screen.queryByRole("tab", { name: "Email accounts" })).not.toBeInTheDocument();
 });

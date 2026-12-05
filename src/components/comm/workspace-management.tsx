@@ -42,8 +42,12 @@ async function employeeAccess() {
 
 const employeesKey = ["comm", "employee-access"] as const;
 
-export function WorkspaceManagement() {
-  const employees = useQuery({ queryKey: employeesKey, queryFn: employeeAccess });
+export function WorkspaceManagement({ showLegacyAccess = true }: { showLegacyAccess?: boolean }) {
+  const employees = useQuery({
+    queryKey: employeesKey,
+    queryFn: employeeAccess,
+    enabled: showLegacyAccess,
+  });
   const [kind, setKind] = useState<TargetKind>("conversation");
   const [search, setSearch] = useState("");
   const [target, setTarget] = useState("");
@@ -80,27 +84,29 @@ export function WorkspaceManagement() {
   });
   return (
     <>
-      <Card>
-        <CardHeader>
-          <CardTitle>Employee access</CardTitle>
-          <CardDescription>
-            Control access to the corporate mailbox. Employees manage their own office WhatsApp
-            connections.
-          </CardDescription>
-        </CardHeader>
-        <CardContent>
-          {employees.isPending && <Loading />}
-          {employees.error && <ErrorState error={employees.error} />}
-          {employees.data?.length === 0 && (
-            <p className="text-sm text-muted-foreground">No active employees found.</p>
-          )}
-          <div className="divide-y">
-            {employees.data?.map((employee) => (
-              <EmployeeChannels key={employee.employeeId} employee={employee} />
-            ))}
-          </div>
-        </CardContent>
-      </Card>
+      {showLegacyAccess && (
+        <Card>
+          <CardHeader>
+            <CardTitle>Employee access</CardTitle>
+            <CardDescription>
+              Control access to the corporate mailbox. Employees manage their own office WhatsApp
+              connections.
+            </CardDescription>
+          </CardHeader>
+          <CardContent>
+            {employees.isPending && <Loading />}
+            {employees.error && <ErrorState error={employees.error} />}
+            {employees.data?.length === 0 && (
+              <p className="text-sm text-muted-foreground">No active employees found.</p>
+            )}
+            <div className="divide-y">
+              {employees.data?.map((employee) => (
+                <EmployeeChannels key={employee.employeeId} employee={employee} />
+              ))}
+            </div>
+          </CardContent>
+        </Card>
+      )}
       <Card>
         <CardHeader>
           <CardTitle>Assignments and restrictions</CardTitle>

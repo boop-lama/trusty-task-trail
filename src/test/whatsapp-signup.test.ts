@@ -199,6 +199,51 @@ describe("official Meta Embedded Signup", () => {
     expect(writes).toHaveLength(0);
   });
 
+  it("reports only numeric Graph error details and omits provider payloads", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json(
+          {
+            error: { code: 190, error_subcode: 463, message: "fixture-secret-must-not-be-shown" },
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    expect(await metaWebhookHealth(config)).toEqual({
+      state: "unverified",
+      missing: [],
+      diagnostic: { kind: "http", status: 400, code: 190, subcode: 463 },
+    });
+  });
+
+  it("does not let an unrelated app subscription invalidate the WhatsApp one", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        Response.json({
+          data: [
+            { object: "page" },
+            {
+              object: "whatsapp_business_account",
+              active: true,
+              callback_url: "https://crm.example.test/api/public/whatsapp/webhook",
+              fields: [
+                "messages",
+                "account_update",
+                "smb_message_echoes",
+                "smb_app_state_sync",
+                "history",
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+    expect(await metaWebhookHealth(config)).toEqual({ state: "verified", missing: [] });
+  });
+
   it("requires a subscription lookup after Meta accepts the write", async () => {
     mockMeta({ acceptSubscription: false });
     const verified = await authorizeWhatsAppSignup(input, config);

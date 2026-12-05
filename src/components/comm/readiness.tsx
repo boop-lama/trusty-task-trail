@@ -143,8 +143,15 @@ export function CommunicationsReadiness() {
               )}
               {webhook?.state === "unverified" && (
                 <p className="text-destructive">
-                  Meta app API access could not be verified. Check the app credentials, Graph API
-                  version and Meta Dashboard.
+                  Meta app API access could not be verified.{" "}
+                  {webhook.diagnostic.kind === "http"
+                    ? `HTTP ${webhook.diagnostic.status}${webhook.diagnostic.code === undefined ? "" : ` · Graph code ${webhook.diagnostic.code}`}${webhook.diagnostic.subcode === undefined ? "" : ` · subcode ${webhook.diagnostic.subcode}`}.`
+                    : webhook.diagnostic.kind === "timeout"
+                      ? "The request timed out."
+                      : webhook.diagnostic.kind === "network"
+                        ? "The server could not reach Meta."
+                        : "Meta returned an unexpected response."}{" "}
+                  Check the app credentials, Graph API version and Meta Dashboard.
                 </p>
               )}
             </div>
@@ -155,6 +162,15 @@ export function CommunicationsReadiness() {
             )}
           </>
         )}
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          disabled={health.isFetching}
+          onClick={() => void health.refetch()}
+        >
+          Recheck integrations
+        </Button>
         <Button
           type="button"
           size="sm"

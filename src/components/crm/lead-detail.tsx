@@ -2,7 +2,7 @@ import { LeadHeading } from "./lead-heading";
 import { LeadProgress } from "./lead-progress";
 import { AssetWorkspace } from "./asset-workspace";
 import { LeadCommunications } from "@/components/comm/lead-communications";
-import { leadCommEventsOptions, useCommDoorbell } from "@/lib/comm/data";
+import { leadCommEventsOptions } from "@/lib/comm/data";
 import { PersonIdentity } from "./person-avatar";
 import { useMemo, useState } from "react";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -139,7 +139,6 @@ function LeadDetailInner({
   const navigate = useNavigate();
   const invalidate = useInvalidateLead();
   const detail = useQuery(leadDetailQueryOptions(lead.id));
-  useCommDoorbell(lead.organization_id);
   const commEvents = useQuery(leadCommEventsOptions(lead.id));
   const activities = detail.data?.activities;
   const messageEvents = commEvents.data;

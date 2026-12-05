@@ -53,12 +53,12 @@ export class ImapClient {
         client.destroy();
         reject(new ImapError("Mail server did not answer in time"));
       }, timeoutMs);
-      client.greeting = (ok, text) => {
+      client.greeting = (ok) => {
         clearTimeout(timer);
         if (ok) resolve(client);
         else {
           client.destroy();
-          reject(new ImapError(`Mail server refused the connection: ${text}`));
+          reject(new ImapError("Mail server refused the IMAP connection"));
         }
       };
     });
@@ -165,7 +165,8 @@ export class ImapClient {
 
   async run(command: string, opts?: { literal?: Buffer; timeoutMs?: number }) {
     const r = await this.send(command, opts);
-    if (r.status !== "OK") throw new ImapError(r.text.replace(/^(NO|BAD)\s*/i, "") || r.status);
+    if (r.status !== "OK")
+      throw new ImapError(`The IMAP server rejected ${command.split(" ", 1)[0]} (${r.status})`);
     return r.untagged;
   }
 
